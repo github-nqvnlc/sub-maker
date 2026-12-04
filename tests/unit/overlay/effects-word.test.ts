@@ -54,6 +54,17 @@ describe('theo từng từ', () => {
     expect(states(over, 3999).key).not.toBeNull();
   });
 
+  it('solo: chỉ hiện duy nhất từ đang đọc, từ trước ẩn đi, hết khoảng đọc thì ẩn hết', () => {
+    const over = { sync: 'word', wordEffect: 'solo', effectMs: 200 } as const;
+    SPANS.forEach((s, i) => {
+      const st = states(over, s.startMs + 1).states;
+      expect(st.filter((x) => x.visible)).toHaveLength(1);
+      expect(st[i]!.visible).toBe(true);
+    });
+    expect(states(over, SPANS[0]!.startMs - 1).states.every((x) => !x.visible)).toBe(true);
+    expect(states(over, 3500).states.every((x) => !x.visible)).toBe(true);
+  });
+
   it('typewriter: hiện dần từng cụm ký tự, không tách dấu tiếng Việt; hết khoảng của từ thì đủ chữ', () => {
     const over = { sync: 'word', wordEffect: 'typewriter' } as const;
     const s = SPANS[0]!; // "Nguyễn": 6 cụm

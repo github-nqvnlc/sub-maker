@@ -8,6 +8,7 @@ import { applyOps, MAX_CUE_OPS, type CueOp } from './cue-ops';
 import { recomputeSourceExpiry } from './expiry';
 import { getOwnedVideoJob } from './service';
 import { cuesEditable } from './status';
+import { videoStyleSchema } from './style';
 import { CUE_TIMINGS, cueBytes, type Cue } from './types';
 
 /** Đọc và sửa cue ở máy chủ (spec 006, T058; FR-023, FR-024, FR-055). */
@@ -16,7 +17,15 @@ export type CueListDto = { revision: number; cues: Cue[] };
 
 const CHUNK = 1000;
 
-const flagsSchema = z.object({ untranslated: z.boolean().optional(), fast: z.boolean().optional(), review: z.boolean().optional() }).strict();
+const flagsSchema = z
+  .object({
+    untranslated: z.boolean().optional(),
+    fast: z.boolean().optional(),
+    review: z.boolean().optional(),
+    style: videoStyleSchema.optional(),
+    track: z.number().int().min(0).max(20).optional(),
+  })
+  .strict();
 const ms = z.number().int();
 const text = z.string().max(10_000);
 const cueSchema = z

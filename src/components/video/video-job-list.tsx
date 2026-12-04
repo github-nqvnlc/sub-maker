@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { RotateCcw, Trash2 } from 'lucide-react';
+import { Film, RotateCcw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -11,7 +11,7 @@ import { Progress } from '@/components/ui/progress';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
 import { DataTable, type Column } from '@/components/shared/data-table';
 import { EventLog } from '@/components/shared/event-log';
-import { EmptyState, ErrorState, LoadingList } from '@/components/shared/states';
+import { ErrorState, LoadingList } from '@/components/shared/states';
 import { VideoStatusBadge } from '@/components/video/status';
 import { fmtBytes, fmtDuration } from '@/lib/format';
 import { useUploadVersion, useVideoActions, useVideoEvents, useVideoJob, useVideoJobs, type VideoJobDto } from '@/lib/hooks/use-video';
@@ -162,12 +162,17 @@ export function VideoJobList({ projectId, allowed, quota }: { projectId: string;
   ];
 
   return (
-    <section className="space-y-3" aria-labelledby="video-list-title">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 id="video-list-title" className="text-base font-semibold">
-          {l.title}
-        </h2>
-        <Badge variant="secondary">{rows.length}</Badge>
+    <section className="flex min-h-0 flex-1 flex-col" aria-labelledby="video-list-title">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-2.5">
+        <div className="flex items-center gap-2">
+          <Film className="size-4 text-muted-foreground" />
+          <h2 id="video-list-title" className="text-sm font-semibold">
+            {l.title}
+          </h2>
+          <Badge variant="secondary" className="h-5 px-1.5 text-[11px]">
+            {rows.length}
+          </Badge>
+        </div>
         <p className="text-xs tabular-nums text-muted-foreground" data-testid="video-storage-used">
           {fmt(l.storage, { used: fmtBytes(quota.usedBytes), quota: fmtBytes(quota.quotaBytes) })}
           {quota.reservedBytes > 0 ? ` ${fmt(l.storageReserved, { size: fmtBytes(quota.reservedBytes) })}` : null}
@@ -175,33 +180,41 @@ export function VideoJobList({ projectId, allowed, quota }: { projectId: string;
       </div>
 
       {selected.size > 0 ? (
-        <div className="flex items-center justify-between rounded-lg border bg-accent/40 px-3 py-2" role="status">
-          <span className="text-sm">
+        <div className="flex shrink-0 items-center justify-between border-b bg-accent/40 px-4 py-2" role="status">
+          <span className="text-xs font-medium">
             {selected.size} {t.projects.selectedCount}
           </span>
           <Button
             size="sm"
             variant="destructive"
+            className="h-7 text-xs"
             onClick={() => {
               setBulk(rows.filter((j) => selected.has(j.id)));
               setBulkOpen(true);
             }}
           >
-            <Trash2 className="size-4" />
+            <Trash2 className="size-3.5" />
             {t.jobs.deleteSelected}
           </Button>
         </div>
       ) : null}
 
-      {jobs.isPending ? (
-        <LoadingList rows={2} />
-      ) : jobs.isError && !jobs.data ? (
-        <ErrorState message={l.error} onRetry={() => void jobs.refetch()} />
-      ) : rows.length === 0 ? (
-        <EmptyState title={l.empty} />
-      ) : (
-        <DataTable rows={rows} columns={columns} rowId={(j) => j.id} selected={selected} onSelectedChange={setPicked} selectAllLabel={l.selectAll} selectLabel={l.selectRow} />
-      )}
+      <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
+        {jobs.isPending ? (
+          <LoadingList rows={3} />
+        ) : jobs.isError && !jobs.data ? (
+          <ErrorState message={l.error} onRetry={() => void jobs.refetch()} />
+        ) : rows.length === 0 ? (
+          <div className="flex h-full min-h-48 flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted/10 p-6 text-center">
+            <div className="flex size-10 items-center justify-center rounded-full bg-muted/60 text-muted-foreground">
+              <Film className="size-5" />
+            </div>
+            <p className="text-sm font-medium text-muted-foreground">{l.empty}</p>
+          </div>
+        ) : (
+          <DataTable rows={rows} columns={columns} rowId={(j) => j.id} selected={selected} onSelectedChange={setPicked} selectAllLabel={l.selectAll} selectLabel={l.selectRow} />
+        )}
+      </div>
 
       <Dialog open={!!logId} onOpenChange={(o) => !o && setLogId(null)}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">

@@ -152,8 +152,8 @@ export function CueList({
   };
 
   return (
-    <div className="space-y-2">
-      <div className="hidden grid-cols-2 gap-2 px-4 text-xs font-medium text-muted-foreground sm:grid" aria-hidden>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="hidden shrink-0 grid-cols-2 gap-2 border-b bg-muted/15 px-3.5 py-1.5 text-[11px] font-medium text-muted-foreground sm:grid" aria-hidden>
         <span>{l.source}</span>
         <span>{l.target}</span>
       </div>
@@ -162,7 +162,7 @@ export function CueList({
         role="list"
         aria-label={l.label}
         data-testid="cue-list"
-        className="max-h-[28rem] overflow-y-auto rounded-lg border p-2"
+        className="max-h-[60dvh] min-h-0 flex-1 overflow-y-auto p-2 lg:max-h-none"
         onWheel={holdAutoScroll}
         onTouchMove={holdAutoScroll}
         onPointerDown={(e) => {

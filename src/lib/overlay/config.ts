@@ -15,7 +15,7 @@ export const SYNCS = ['cue', 'word', 'karaoke'] as const;
 export const ENTERS = ['cut', 'fade', 'pop', 'bounce', 'slideUp', 'slideLeft', 'slideRight', 'dropDown', 'blurIn', 'glitch', 'glow', 'flip3d', 'shake'] as const;
 export const EXITS = ['cut', 'fade', 'slideDown'] as const;
 export const INTENSITIES = ['low', 'medium', 'high'] as const;
-export const WORD_EFFECTS = ['none', 'cut', 'pop', 'typewriter', 'active', 'wipe'] as const;
+export const WORD_EFFECTS = ['none', 'cut', 'pop', 'solo', 'typewriter', 'active', 'wipe'] as const;
 export const SHAKE_SCOPES = ['exclaim', 'all'] as const;
 
 export type Aspect = (typeof ASPECTS)[number];
@@ -48,7 +48,7 @@ export const ANCHOR_Y: Record<Anchor, number> = { bottom: 82, center: 50, top: 1
 /** Hiệu ứng từ hợp lệ theo chế độ; phần tử đầu là mặc định. */
 export const WORD_EFFECTS_OF: Record<Sync, readonly WordEffect[]> = {
   cue: ['none'],
-  word: ['cut', 'pop', 'typewriter'],
+  word: ['cut', 'pop', 'solo', 'typewriter'],
   karaoke: ['active', 'wipe'],
 };
 
@@ -180,9 +180,11 @@ export function applyBackground(input: OverlayConfig, background: Background): {
 }
 
 /** Hiệu ứng hiện tại có dùng thời lượng chỉnh được không. */
-export const usesDuration = (c: OverlayConfig): boolean => (c.sync !== 'word' && !['cut', 'shake', 'glitch'].includes(c.enter)) || c.exit !== 'cut' || c.wordEffect === 'pop';
+export const usesDuration = (c: OverlayConfig): boolean =>
+  (c.sync !== 'word' && !['cut', 'shake', 'glitch'].includes(c.enter)) || c.exit !== 'cut' || c.wordEffect === 'pop' || c.wordEffect === 'solo';
 /** Hiệu ứng hiện tại có dùng độ nảy hoặc cường độ không. */
-export const usesIntensity = (c: OverlayConfig): boolean => (c.sync !== 'word' && ['pop', 'bounce', 'shake'].includes(c.enter)) || c.wordEffect === 'pop' || c.wordEffect === 'active';
+export const usesIntensity = (c: OverlayConfig): boolean =>
+  (c.sync !== 'word' && ['pop', 'bounce', 'shake'].includes(c.enter)) || c.wordEffect === 'pop' || c.wordEffect === 'solo' || c.wordEffect === 'active';
 
 export const sizeOf = (c: Pick<OverlayConfig, 'aspect'>): { width: number; height: number } => SIZE_OF[c.aspect];
 export const isTransparent = (c: Pick<OverlayConfig, 'background'>): boolean => c.background === 'transparent';

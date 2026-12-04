@@ -1,10 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pause, Play } from 'lucide-react';
+import { MonitorPlay, Pause, Play, ShieldAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Slider } from '@/components/ui/slider';
-import { SelectField } from '@/components/overlay/fields';
 import { fmtDuration } from '@/lib/format';
 import { useSafeZoneHits } from '@/lib/hooks/use-safe-zones';
 import { useSubtitleCanvas } from '@/lib/hooks/use-subtitle-canvas';
@@ -134,16 +134,49 @@ export function VideoPreview({
   const broken = (!source && alive) || playFailed;
 
   return (
-    <section className="space-y-3 rounded-lg border p-4" aria-labelledby="video-preview-title">
-      <h2 id="video-preview-title" className="text-base font-semibold">
-        {p.title}
-      </h2>
-      <div className="flex justify-center">
-        {/* nền đen là khung hình của video (nội dung), không theo theme */}
+    <section className="flex min-h-0 flex-1 flex-col bg-background/40" aria-labelledby="video-preview-title">
+      {/* Thanh tiêu đề Program Monitor kiểu Premiere */}
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-muted/25 px-3 py-1.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <MonitorPlay className="size-3.5 shrink-0 text-muted-foreground" />
+          <h2 id="video-preview-title" className="text-xs font-semibold tracking-wide">
+            {p.title}
+          </h2>
+          <span className="hidden text-[11px] tabular-nums text-muted-foreground sm:inline">
+            {media.width}×{media.height}
+          </span>
+        </div>
+
+        {vertical ? (
+          <div className="flex items-center gap-1.5" title={p.safeZoneHint}>
+            <span className="hidden text-[11px] text-muted-foreground sm:inline">{p.safeZone}:</span>
+            <Select value={zone} onValueChange={(v) => setZone(v as SafePlatform | 'none')}>
+              <SelectTrigger className="h-7 w-auto min-w-28 text-xs" aria-label={p.safeZone}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {(['none', ...SAFE_PLATFORMS] as const).map((z) => (
+                  <SelectItem key={z} value={z}>
+                    {p.safeZones[z]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Khung nền tối hiển thị video (Program Monitor stage) */}
+      <div className="relative flex min-h-56 flex-1 items-center justify-center overflow-hidden bg-zinc-950/90 p-3">
         <div
           ref={boxRef}
-          className="relative w-full overflow-hidden rounded-md border bg-black [--box-h:38dvh] lg:[--box-h:56dvh]"
-          style={{ aspectRatio: `${media.width} / ${media.height}`, maxWidth: `calc(var(--box-h) * ${media.width / media.height})` }}
+          className="relative max-h-[38dvh] w-full overflow-hidden rounded-sm border border-white/10 bg-black shadow-lg lg:max-h-full"
+          style={{
+            aspectRatio: `${media.width} / ${media.height}`,
+            width: 'auto',
+            height: '100%',
+            maxWidth: '100%',
+          }}
         >
           <video
             ref={mediaRef}
@@ -171,36 +204,60 @@ export function VideoPreview({
           ) : null}
         </div>
       </div>
-      {source && loading ? (
-        <p role="status" className="text-xs text-muted-foreground">
-          {p.loading}
-        </p>
+
+      {/* Thông báo trạng thái / vùng an toàn (chỉ hiện khi có) */}
+      {(source && loading) || note || broken || fonts !== 'ready' || Boolean(platform) ? (
+        <div className="shrink-0 space-y-0.5 border-t bg-muted/15 px-3 py-1.5 text-[11px]">
+          {source && loading ? (
+            <p role="status" className="text-muted-foreground">
+              {p.loading}
+            </p>
+          ) : null}
+          {note ? (
+            <p role="status" className="text-muted-foreground">
+              {note}
+            </p>
+          ) : null}
+          {broken ? (
+            <p role="alert" className="text-destructive">
+              {p.playError}
+            </p>
+          ) : null}
+          {fonts === 'loading' ? (
+            <p role="status" className="text-muted-foreground">
+              {t.overlay.previewLoading}
+            </p>
+          ) : null}
+          {fonts === 'error' ? (
+            <p role="alert" className="text-destructive">
+              {p.fontError}
+            </p>
+          ) : null}
+          {platform && fonts !== 'error' ? (
+            hits === null ? (
+              <p role="status" className="text-muted-foreground">
+                {p.safeZoneChecking}
+              </p>
+            ) : hits.length > 0 ? (
+              <p role="alert" className="flex items-center gap-1.5 text-destructive" data-testid="safe-zone-warning">
+                <ShieldAlert className="size-3.5 shrink-0" />
+                <span>{fmt(p.safeZoneHit, { platform: p.safeZones[platform], count: hits.length, cues: hits.slice(0, 10).join(', ') + (hits.length > 10 ? '…' : '') })}</span>
+              </p>
+            ) : (
+              <p role="status" className="text-muted-foreground">
+                {fmt(p.safeZoneClear, { platform: p.safeZones[platform] })}
+              </p>
+            )
+          ) : null}
+        </div>
       ) : null}
-      {note ? (
-        <p role="status" className="text-xs text-muted-foreground">
-          {note}
-        </p>
-      ) : null}
-      {broken ? (
-        <p role="alert" className="text-sm text-destructive">
-          {p.playError}
-        </p>
-      ) : null}
-      {fonts === 'loading' ? (
-        <p role="status" className="text-xs text-muted-foreground">
-          {t.overlay.previewLoading}
-        </p>
-      ) : null}
-      {fonts === 'error' ? (
-        <p role="alert" className="text-sm text-destructive">
-          {p.fontError}
-        </p>
-      ) : null}
-      <div className="flex items-center gap-3">
-        <Button size="icon" onClick={toggle} disabled={!source} aria-label={playing ? t.player.pause : t.player.play} data-testid="video-play">
-          {playing ? <Pause className="size-5" /> : <Play className="size-5" />}
+
+      {/* Thanh điều khiển phát (Transport bar) */}
+      <div className="flex shrink-0 items-center gap-2.5 border-t bg-muted/20 px-3 py-2">
+        <Button size="icon-sm" onClick={toggle} disabled={!source} aria-label={playing ? t.player.pause : t.player.play} data-testid="video-play">
+          {playing ? <Pause className="size-4" /> : <Play className="size-4" />}
         </Button>
-        <span className="shrink-0 text-sm tabular-nums text-muted-foreground" data-testid="video-time">
+        <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground" data-testid="video-time">
           {fmtDuration(current * 1000)} / {fmtDuration(media.durationMs)}
         </span>
         <Slider
@@ -221,24 +278,6 @@ export function VideoPreview({
           aria-label={t.player.seek}
         />
       </div>
-      {vertical ? (
-        <SelectField label={p.safeZone} value={zone} onChange={setZone} options={(['none', ...SAFE_PLATFORMS] as const).map((z) => ({ value: z, label: p.safeZones[z] }))} hint={p.safeZoneHint} />
-      ) : null}
-      {platform && fonts !== 'error' ? (
-        hits === null ? (
-          <p role="status" className="text-xs text-muted-foreground">
-            {p.safeZoneChecking}
-          </p>
-        ) : hits.length > 0 ? (
-          <p role="alert" className="text-sm text-destructive" data-testid="safe-zone-warning">
-            {fmt(p.safeZoneHit, { platform: p.safeZones[platform], count: hits.length, cues: hits.slice(0, 10).join(', ') + (hits.length > 10 ? '…' : '') })}
-          </p>
-        ) : (
-          <p role="status" className="text-xs text-muted-foreground">
-            {fmt(p.safeZoneClear, { platform: p.safeZones[platform] })}
-          </p>
-        )
-      ) : null}
     </section>
   );
 }

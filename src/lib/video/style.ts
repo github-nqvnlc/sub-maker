@@ -13,7 +13,7 @@ export const STYLE_ANCHORS = ['bottom', 'center', 'top'] as const;
 export const STYLE_ALIGNS = ['left', 'center', 'right'] as const;
 export const STYLE_SYNCS = ['cue', 'word', 'karaoke'] as const;
 export const STYLE_ENTERS = ['cut', 'fade', 'pop', 'bounce', 'slideUp', 'blurIn', 'glow'] as const;
-export const STYLE_WORD_EFFECTS = ['none', 'pop', 'typewriter', 'active'] as const;
+export const STYLE_WORD_EFFECTS = ['none', 'pop', 'solo', 'typewriter', 'active'] as const;
 export const STYLE_WEIGHTS = [400, 600, 700, 800] as const;
 
 export type Display = (typeof DISPLAYS)[number];
@@ -26,7 +26,7 @@ export const STYLE_ANCHOR_Y: Record<(typeof STYLE_ANCHORS)[number], number> = { 
 /** Hiệu ứng từ hợp lệ theo chế độ; phần tử đầu là mặc định. */
 export const STYLE_WORD_EFFECTS_OF: Record<StyleSync, readonly StyleWordEffect[]> = {
   cue: ['none'],
-  word: ['none', 'pop', 'typewriter'],
+  word: ['none', 'pop', 'solo', 'typewriter'],
   karaoke: ['active'],
 };
 
@@ -156,16 +156,32 @@ export function cueDisplayText(cue: Pick<Cue, 'sourceText' | 'targetText'>, disp
 
 /**
  * Cue đưa vào bộ vẽ: bỏ cue không có chữ, đánh số liên tục; khoảng đọc từng từ là cả cue (FR-034). Song ngữ: bản dịch là khối chính,
- * câu gốc là dòng thứ hai, trừ khi thiếu một câu hoặc hai câu giống nhau.
+ * câu gốc là dòng thứ hai, trừ khi thiếu một câu hoặc hai câu giống nhau. Cue có `flags.style` sẽ dùng kiểu riêng thay vì kiểu chung.
  */
-export function toAppliedCues(cues: ReadonlyArray<Pick<Cue, 'startMs' | 'endMs' | 'sourceText' | 'targetText'>>, display: Display): AppliedCue[] {
+export function toAppliedCues(
+  cues: ReadonlyArray<Pick<Cue, 'startMs' | 'endMs' | 'sourceText' | 'targetText'> & { flags?: Cue['flags'] }>,
+  display: Display,
+  frame?: { width: number; height: number; background?: SceneStyle['background'] },
+): AppliedCue[] {
   const out: AppliedCue[] = [];
   for (const c of cues) {
-    const text = cueDisplayText(c, display).normalize('NFC');
+    const custom = c.flags?.style;
+    const effDisplay = custom?.display ?? display;
+    const text = cueDisplayText(c, effDisplay).normalize('NFC');
     if (!text) continue;
-    const source = display === 'bilingual' ? c.sourceText.trim().normalize('NFC') : '';
+    const source = effDisplay === 'bilingual' ? c.sourceText.trim().normalize('NFC') : '';
     const secondary = source && source !== text ? { secondary: source } : {};
-    out.push({ i: out.length, startMs: c.startMs, endMs: c.endMs, readEndMs: c.endMs, text, ...secondary, origin: 'file' });
+    const customScene =
+      custom && frame
+        ? {
+            style: {
+              ...toSceneStyle(custom, frame.width, frame.height),
+              ...(frame.background ? { background: frame.background } : {}),
+            },
+          }
+        : {};
+    const trackProp = c.flags?.track ? { track: c.flags.track } : {};
+    out.push({ i: out.length, startMs: c.startMs, endMs: c.endMs, readEndMs: c.endMs, text, ...secondary, ...customScene, ...trackProp, origin: 'file' });
   }
   return out;
 }

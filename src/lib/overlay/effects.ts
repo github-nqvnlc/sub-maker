@@ -201,6 +201,23 @@ export function wordStates(c: Pick<OverlayConfig, 'sync' | 'wordEffect' | 'effec
   if (c.sync === 'cue') return { states: spans.map(() => PLAIN), key: 'c' };
 
   if (c.sync === 'word') {
+    if (c.wordEffect === 'solo') {
+      const active = activeWordIndex(spans, tMs, cue.readEndMs);
+      let moving = false;
+      const states = spans.map((s, i): WordState => {
+        if (i !== active) return { ...PLAIN, visible: false };
+        const next = spans[i + 1]?.startMs ?? cue.readEndMs;
+        const dur = Math.min(c.effectMs, Math.max(1, (next - s.startMs) * 0.6));
+        const p = (tMs - s.startMs) / dur;
+        if (p < 1) {
+          moving = true;
+          return { ...PLAIN, scale: overshoot(p, 0.7, BOUNCE_PEAK[c.intensity]) };
+        }
+        return PLAIN;
+      });
+      return { states, key: moving ? null : `s${active}` };
+    }
+
     let moving = false;
     let count = 0;
     let typed = '';

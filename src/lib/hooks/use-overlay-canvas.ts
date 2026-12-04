@@ -59,6 +59,24 @@ export function useFontStatus(family: FontFamily): FontStatus {
   return state.family === family ? state.status : 'loading';
 }
 
+/** Nạp đồng thời nhiều họ phông chữ (khi có phụ đề dùng kiểu chữ riêng). */
+export function useFontsStatus(families: readonly FontFamily[]): FontStatus {
+  const key = Array.from(new Set(families)).sort().join(',');
+  const [state, setState] = useState<{ key: string; status: FontStatus }>({ key, status: 'loading' });
+  useEffect(() => {
+    let alive = true;
+    const list = key.split(',').filter(Boolean) as FontFamily[];
+    Promise.all(list.map(loadFamily)).then(
+      () => alive && setState({ key, status: 'ready' }),
+      () => alive && setState({ key, status: 'error' }),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [key]);
+  return state.key === key ? state.status : 'loading';
+}
+
 /** Vẽ chậm hơn mức này (ms) thì giảm số khung vẽ mỗi giây; không giảm kích thước. */
 const SLOW_FRAME_MS = 24;
 

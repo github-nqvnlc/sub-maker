@@ -1,9 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { asCtx, createLayer, useFontStatus, type FontStatus } from '@/lib/hooks/use-overlay-canvas';
-import { createScene, drawFrame, measureWith, type Scene } from '@/lib/overlay/draw';
-import { activeCueIndex } from '@/lib/overlay/timing';
+import { asCtx, createLayer, useFontsStatus, type FontStatus } from '@/lib/hooks/use-overlay-canvas';
+import { activeCueIndices, createScene, drawFrame, measureWith, type Scene } from '@/lib/overlay/draw';
 import { toAppliedCues, toSceneStyle, type VideoStyle } from '@/lib/video/style';
 import type { Cue } from '@/lib/video/types';
 
@@ -19,7 +18,12 @@ export function useSubtitleCanvas(opts: {
   cues: readonly Cue[];
 }): { fonts: FontStatus } {
   const { boxRef, canvasRef, mediaRef, style, cues } = opts;
-  const fonts = useFontStatus(style.font.family);
+  const families = useMemo(() => {
+    const list = [style.font.family];
+    for (const c of cues) if (c.flags.style) list.push(c.flags.style.font.family);
+    return list;
+  }, [style.font.family, cues]);
+  const fonts = useFontsStatus(families);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
 
   useEffect(() => {
@@ -38,7 +42,7 @@ export function useSubtitleCanvas(opts: {
     return () => observer.disconnect();
   }, [boxRef]);
 
-  const applied = useMemo(() => toAppliedCues(cues, style.display), [cues, style.display]);
+  const applied = useMemo(() => toAppliedCues(cues, style.display, size ?? undefined), [cues, style.display, size]);
   const scene: Scene | null = useMemo(() => {
     if (fonts !== 'ready' || !size) return null;
     return createScene({ style: toSceneStyle(style, size.width, size.height), cues: applied, measure: measureWith(createLayer(8, 8).ctx), createLayer });
@@ -52,16 +56,19 @@ export function useSubtitleCanvas(opts: {
     canvas.height = scene.height;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    // cả cue hiện cùng lúc, không hiệu ứng: khung chỉ đổi khi cue đổi
-    const still = scene.style.sync === 'cue' && scene.style.enter === 'cut';
-    let drawn: number | null = null;
+    // cả cue hiện cùng lúc, không hiệu ứng (kể cả các cue dùng kiểu riêng): khung chỉ đổi khi cue đổi
+    const still =
+      scene.style.sync === 'cue' &&
+      scene.style.enter === 'cut' &&
+      scene.cues.every((c) => !c.style || (c.style.sync === 'cue' && c.style.enter === 'cut'));
+    let drawn: string | null = null;
     let raf = 0;
     let frame = 0;
     const draw = (seconds: number) => {
       const ms = seconds * 1000;
-      const cue = activeCueIndex(scene.cues, ms);
-      if (still && cue === drawn) return;
-      drawn = cue;
+      const sig = activeCueIndices(scene.cues, ms).join(',');
+      if (still && sig === drawn) return;
+      drawn = sig;
       drawFrame(asCtx(ctx), ms, scene);
     };
     const byFrame = typeof media.requestVideoFrameCallback === 'function';

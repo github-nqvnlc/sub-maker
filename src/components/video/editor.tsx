@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Redo2, Search, Undo2 } from 'lucide-react';
+import { ArrowLeft, Redo2, Search, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
@@ -12,7 +12,7 @@ import { ConfirmDialog } from '@/components/shared/confirm-dialog';
 import { EventLog } from '@/components/shared/event-log';
 import { EmptyState, ErrorState, LoadingList } from '@/components/shared/states';
 import type { CueActions } from '@/components/video/cue-editing';
-import { CueList } from '@/components/video/cue-list';
+import { CueInspector } from '@/components/video/cue-inspector';
 import { ExportList } from '@/components/video/export-list';
 import { ExportPanel } from '@/components/video/export-panel';
 import { EMPTY_FIND, FindReplacePanel, useFindMatches, type FindState } from '@/components/video/find-replace';
@@ -25,22 +25,21 @@ import { VideoPreview } from '@/components/video/video-preview';
 import { ApiError, api, apiPost } from '@/lib/api-client';
 import { fmtDuration } from '@/lib/format';
 import { useCueEditor } from '@/lib/hooks/use-cue-editor';
-import { useActiveCue } from '@/lib/hooks/use-media-clock';
 import { useStyleEditor } from '@/lib/hooks/use-style-editor';
 import { useLiveUpload, useVideoEvents, useVideoJob, videoKeys, type VideoJobDetailDto } from '@/lib/hooks/use-video';
 import { newRequestId } from '@/lib/hooks/use-overlay';
 import { useFormat, useT } from '@/lib/i18n/client';
 import { fmt } from '@/lib/i18n/fmt';
-import { insertAfterOp, mergeOps, nudgeOp, setEdgeOp, splitOps, type Caret, type CueOp } from '@/lib/video/cue-ops';
+import { insertAfterOp, insertOnTrackOp, mergeOps, nudgeOp, relocateCueOps, setEdgeOp, splitOps, trackOf, type Caret, type CueOp } from '@/lib/video/cue-ops';
 import type { CueListDto } from '@/lib/video/cues';
-import type { FindMatch } from '@/lib/video/find-replace';
 import type { RetranslateEstimateDto } from '@/lib/video/retranslate';
+import type { VideoStyle } from '@/lib/video/style';
 import { videoErrorText, videoLogText } from '@/lib/video/text';
 import { CUE_LIMITS, type VideoMedia } from '@/lib/video/types';
 
-function JobLog({ job }: { job: VideoJobDetailDto }) {
+function JobLog({ job, className }: { job: VideoJobDetailDto; className?: string }) {
   const t = useT();
-  return <EventLog label={t.video.list.logLabel} empty={t.video.list.logEmpty} entries={job.logs.map((l) => ({ id: l.id, ts: l.ts, level: l.level, text: videoLogText(t, l) }))} />;
+  return <EventLog label={t.video.list.logLabel} empty={t.video.list.logEmpty} className={className} entries={job.logs.map((l) => ({ id: l.id, ts: l.ts, level: l.level, text: videoLogText(t, l) }))} />;
 }
 
 /** Tiến độ tải video nguồn trong lúc người dùng đã có thể sửa phụ đề từ luồng nhanh (T128). */
@@ -170,18 +169,16 @@ function Workspace({ job, media, loaded, reload }: { job: VideoJobDetailDto; med
   const { store, cues } = editor;
   const styleEditor = useStyleEditor(job);
   const mediaRef = useRef<HTMLVideoElement>(null);
-  const active = useActiveCue(mediaRef, cues);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState('cues');
+  const [selectedId, setSelectedId] = useState<string | null>(loaded.cues[0]?.id ?? null);
   /** cue chờ xác nhận xóa; giữ nội dung trong lúc hộp thoại đóng */
   const [removing, setRemoving] = useState<{ id: string; number: number; text: string } | null>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
-  const [reveal, setReveal] = useState<{ id: string } | null>(null);
   const carets = useRef(new Map<string, Caret>());
   const readOnly = !job.editable || editor.status === 'conflict';
   const [findOpen, setFindOpen] = useState(false);
   const [find, setFind] = useState<FindState>(EMPTY_FIND);
   const [findAt, setFindAt] = useState(0);
-  const [findJump, setFindJump] = useState(0);
   const findFocus = useRef(false);
   const findButton = useRef<HTMLButtonElement>(null);
   const closeFind = () => {
@@ -191,15 +188,6 @@ function Workspace({ job, media, loaded, reload }: { job: VideoJobDetailDto; med
   const { matches, matchDiacritics } = useFindMatches(cues, find, findOpen);
   /** vị trí đang chọn, kẹp lại khi số kết quả giảm */
   const current = Math.min(findAt, Math.max(0, matches.length - 1));
-  const matchesByCue = useMemo(() => {
-    const map = new Map<string, FindMatch[]>();
-    for (const m of matches) {
-      const list = map.get(m.cueId);
-      if (list) list.push(m);
-      else map.set(m.cueId, [m]);
-    }
-    return map;
-  }, [matches]);
 
   // tab khác đã lưu hoặc vừa dịch lại xong: đọc lại khi không còn gì chưa lưu
   const behind = job.cueRevision > editor.revision && editor.status === 'saved';
@@ -220,10 +208,43 @@ function Workspace({ job, media, loaded, reload }: { job: VideoJobDetailDto; med
   const seek = (ms: number) => {
     if (mediaRef.current) mediaRef.current.currentTime = ms / 1000;
   };
-  /** Chọn cue vừa tạo (hoặc cue kề cue vừa xóa) và đưa người dùng tới đó. */
+  /** Chọn cue vừa tạo (hoặc cue kề cue vừa xóa). */
   const show = (id: string) => {
     setSelectedId(id);
-    setReveal({ id });
+  };
+  const setCueStyle = (id: string, custom: VideoStyle | undefined) => {
+    const cue = latest().find((c) => c.id === id);
+    if (!cue) return;
+    const nextFlags = { ...cue.flags };
+    if (custom) nextFlags.style = custom;
+    else delete nextFlags.style;
+    run([{ type: 'update', id, patch: { flags: nextFlags } }], { merge: `style:${id}` });
+  };
+  const relocateCue = (id: string, targetTrack: number, desiredStartMs: number) => {
+    const ops = relocateCueOps(latest(), id, targetTrack, desiredStartMs, media.durationMs);
+    if (ops) run(ops);
+  };
+  const addCueOnTrack = (track: number, atMs: number) => {
+    const newId = newRequestId();
+    // Lớp phụ (T2+): mặc định gán kiểu chữ riêng ở phía trên để không đè lên lớp chính T1 ở phía dưới
+    const initialStyle: VideoStyle | undefined =
+      track > 0 ? { ...structuredClone(styleEditor.style), position: { anchor: 'top', y: Math.min(45, 15 + (track - 1) * 10) } } : undefined;
+    const op = insertOnTrackOp(latest(), track, atMs, newId, media.durationMs, initialStyle);
+    if (!op) return void toast.error(tools.noRoom);
+    if (run([op])) {
+      setSelectedId(newId);
+      setActiveTab('cues');
+      if (op.type === 'insert') seek(op.cue.startMs);
+    }
+  };
+  const removeTrack = (track: number) => {
+    if (track === 0) return;
+    const onTrack = latest().filter((c) => trackOf(c) === track);
+    if (onTrack.length === 0) return;
+    const ops: CueOp[] = onTrack.map((c) => ({ type: 'delete', id: c.id }));
+    if (run(ops) && selectedId && onTrack.some((c) => c.id === selectedId)) {
+      setSelectedId(latest()[0]?.id ?? null);
+    }
   };
   const addFirst = () => {
     const newId = newRequestId();
@@ -283,13 +304,12 @@ function Workspace({ job, media, loaded, reload }: { job: VideoJobDetailDto; med
   };
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+    <div className="space-y-3">
       <SourceUploadingNotice job={job} />
       <AudioMismatchPrompt job={job} readOnly={readOnly} ensureSaved={ensureSaved} />
       {/* lỗi lưu và xung đột thấy được ở mọi tab */}
-      {/* giữ dải báo trong lúc thử lại để trang không xê dịch */}
       {editor.error && editor.status !== 'conflict' ? (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive lg:col-span-12">
+        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           <span>
             {e.save.error} {editor.error?.message}
           </span>
@@ -299,7 +319,7 @@ function Workspace({ job, media, loaded, reload }: { job: VideoJobDetailDto; med
         </div>
       ) : null}
       {styleEditor.error !== null ? (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive lg:col-span-12">
+        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           <span>
             {e.style.saveError} {styleEditor.error}
           </span>
@@ -315,7 +335,7 @@ function Workspace({ job, media, loaded, reload }: { job: VideoJobDetailDto; med
         </div>
       ) : null}
       {editor.status === 'conflict' ? (
-        <div role="alert" className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 lg:col-span-12" data-testid="save-conflict">
+        <div role="alert" className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3" data-testid="save-conflict">
           <p className="text-sm font-medium">{editor.error?.message ?? e.save.error}</p>
           <p className="text-xs text-muted-foreground">{e.save.reloadNote}</p>
           <Button
@@ -331,148 +351,194 @@ function Workspace({ job, media, loaded, reload }: { job: VideoJobDetailDto; med
           </Button>
         </div>
       ) : null}
-      {/* xem trước: cột phải, bám theo khi cuộn trên màn hình rộng; đứng trước trong thứ tự trang nên tới được ngay bằng phím Tab */}
-      <div className="min-w-0 lg:order-2 lg:col-span-5">
-        {/* video dọc kèm lựa chọn vùng an toàn có thể cao hơn màn hình: cột tự cuộn */}
-        <div className="space-y-3 lg:sticky lg:top-4 lg:-m-1 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:p-1">
-          <VideoPreview job={job} media={media} cues={cues} style={styleEditor.style} mediaRef={mediaRef} />
-          <Timeline cues={cues} selectedId={selectedId} durationMs={media.durationMs} mediaRef={mediaRef} disabled={readOnly} onChange={actions.setEdge} />
-        </div>
-      </div>
-      <div className="min-w-0 lg:order-1 lg:col-span-7">
-        <Tabs defaultValue="cues">
-          <TabsList aria-label={e.tabsLabel} className="flex h-auto flex-wrap group-data-horizontal/tabs:h-auto">
-            <TabsTrigger value="cues">
-              {e.tabCues} ({cues.length})
-            </TabsTrigger>
-            <TabsTrigger value="style">{e.tabStyle}</TabsTrigger>
-            <TabsTrigger value="glossary">{e.tabGlossary}</TabsTrigger>
-            <TabsTrigger value="export">{t.video.export.tab}</TabsTrigger>
-            <TabsTrigger value="log">{e.tabLog}</TabsTrigger>
-          </TabsList>
-          <TabsContent value="cues" className="space-y-3">
-            {!job.editable ? (
-              <div className="space-y-2">
-                <p role="status" className="text-sm text-muted-foreground">
-                  {e.readOnly}
-                </p>
-                <div className="flex items-center gap-2">
-                  <Progress value={job.progressPercent} className="h-1.5 flex-1" aria-label={t.video.list.progressLabel} />
-                  <span className="text-xs tabular-nums text-muted-foreground">{job.progressPercent}%</span>
+
+      {/* Khung làm việc kiểu Adobe Premiere: Hàng trên (Program Monitor | Inspector Sidebar), Hàng dưới (Timeline full-width) */}
+      <div className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card/30 lg:h-[calc(100dvh-10.25rem)] lg:min-h-[540px]">
+        <div className="grid min-h-0 flex-1 grid-cols-1 divide-y lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+          {/* Trên-Trái: Program Monitor */}
+          <div className="flex min-h-0 min-w-0 flex-col lg:col-span-7">
+            <VideoPreview job={job} media={media} cues={cues} style={styleEditor.style} mediaRef={mediaRef} />
+          </div>
+
+          {/* Trên-Phải: Inspector Sidebar (Phụ đề, Kiểu chữ, Từ điển, Xuất video, Nhật ký) */}
+          <aside className="flex min-h-0 min-w-0 flex-col bg-card/40 lg:col-span-5">
+            <Tabs value={activeTab} onValueChange={setActiveTab} className="flex min-h-0 flex-1 flex-col gap-0">
+              <TabsList aria-label={e.tabsLabel} className="flex min-h-11 w-full shrink-0 flex-wrap items-center justify-start gap-1 rounded-none border-b bg-muted/25 px-2 py-1.5 group-data-horizontal/tabs:h-auto">
+                <TabsTrigger value="cues" className="h-7 px-2.5 text-xs">
+                  {e.tabCues} ({cues.length})
+                </TabsTrigger>
+                <TabsTrigger value="style" className="h-7 px-2.5 text-xs">
+                  {e.tabStyle}
+                </TabsTrigger>
+                <TabsTrigger value="glossary" className="h-7 px-2.5 text-xs">
+                  {e.tabGlossary}
+                </TabsTrigger>
+                <TabsTrigger value="export" className="h-7 px-2.5 text-xs">
+                  {t.video.export.tab}
+                </TabsTrigger>
+                <TabsTrigger value="log" className="h-7 px-2.5 text-xs">
+                  {e.tabLog}
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="cues" className="mt-0 flex min-h-0 flex-1 flex-col">
+                {!job.editable ? (
+                  <div className="shrink-0 space-y-1.5 border-b bg-muted/15 px-3 py-2">
+                    <p role="status" className="text-xs text-muted-foreground">
+                      {e.readOnly}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <Progress value={job.progressPercent} className="h-1.5 flex-1" aria-label={t.video.list.progressLabel} />
+                      <span className="text-xs tabular-nums text-muted-foreground">{job.progressPercent}%</span>
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b bg-muted/15 px-3 py-2">
+                  <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={readOnly || !editor.canUndo} onClick={() => store.undo()}>
+                    <Undo2 className="size-3.5" />
+                    {tools.undo}
+                  </Button>
+                  <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={readOnly || !editor.canRedo} onClick={() => store.redo()}>
+                    <Redo2 className="size-3.5" />
+                    {tools.redo}
+                  </Button>
+                  <Button
+                    ref={findButton}
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-xs"
+                    aria-expanded={findOpen}
+                    onClick={() => {
+                      findFocus.current = !findOpen;
+                      setFindOpen(!findOpen);
+                    }}
+                  >
+                    <Search className="size-3.5" />
+                    {e.find.open}
+                  </Button>
+                  <RetranslateButton job={job} disabled={readOnly} ensureSaved={ensureSaved} />
+                  {editor.status !== 'conflict' && !editor.error ? (
+                    <span role="status" className="ml-auto text-[11px] text-muted-foreground" data-testid="save-status">
+                      {status}
+                    </span>
+                  ) : null}
                 </div>
-              </div>
-            ) : null}
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="outline" disabled={readOnly || !editor.canUndo} onClick={() => store.undo()}>
-                <Undo2 className="size-3.5" />
-                {tools.undo}
-              </Button>
-              <Button size="sm" variant="outline" disabled={readOnly || !editor.canRedo} onClick={() => store.redo()}>
-                <Redo2 className="size-3.5" />
-                {tools.redo}
-              </Button>
-              <Button
-                ref={findButton}
-                size="sm"
-                variant="outline"
-                aria-expanded={findOpen}
-                onClick={() => {
-                  findFocus.current = !findOpen;
-                  setFindOpen(!findOpen);
-                }}
-              >
-                <Search className="size-3.5" />
-                {e.find.open}
-              </Button>
-              <RetranslateButton job={job} disabled={readOnly} ensureSaved={ensureSaved} />
-              {editor.status !== 'conflict' && !editor.error ? (
-                <span role="status" className="ml-auto text-xs text-muted-foreground" data-testid="save-status">
-                  {status}
-                </span>
-              ) : null}
-            </div>
-            {findOpen ? (
-              <FindReplacePanel
-                cues={cues}
-                state={find}
-                matches={matches}
-                matchDiacritics={matchDiacritics}
-                current={current}
-                readOnly={readOnly}
-                takeFocusRef={findFocus}
-                onChange={setFind}
-                onCurrent={(index) => {
-                  setFindAt(index);
-                  setFindJump((n) => n + 1);
-                }}
-                onApply={(ops) => {
-                  if (store.getSnapshot().status === 'conflict') return false;
-                  const violation = store.apply(ops);
-                  if (violation) toast.error(violation.reason === 'text' ? e.find.tooLong : tools.rejected);
-                  return !violation;
-                }}
-                onClose={closeFind}
-              />
-            ) : null}
-            {cues.length === 0 ? (
-              <EmptyState
-                title={e.list.empty}
-                description={readOnly ? undefined : e.list.emptyDesc}
-                action={
-                  readOnly ? undefined : (
-                    <Button size="sm" onClick={addFirst}>
-                      {tools.addFirst}
-                    </Button>
-                  )
-                }
-              />
-            ) : (
-              <CueList
-                cues={cues}
-                active={active}
-                selectedId={selectedId}
-                readOnly={readOnly}
-                actions={actions}
-                reveal={reveal}
-                onRevealed={() => setReveal(null)}
-                marks={findOpen ? { column: find.column, byCue: matchesByCue, current: matches[current] ?? null, jump: findJump } : null}
-                onSeek={(index) => {
-                  const cue = cues[index];
-                  if (cue) seek(cue.startMs);
-                }}
-                onSelect={(id) => {
-                  if (id === selectedId) return;
-                  setSelectedId(id);
-                  // đang dừng và ở ngoài cue: nhảy tới đầu cue để khung xem trước hiện đúng chữ đang sửa
-                  const cue = latest().find((c) => c.id === id);
-                  const el = mediaRef.current;
-                  if (cue && el?.paused && (el.currentTime * 1000 < cue.startMs || el.currentTime * 1000 >= cue.endMs)) seek(cue.startMs);
-                }}
-                onPlayFrom={(index) => {
-                  const cue = cues[index];
-                  if (!cue) return;
-                  setSelectedId(cue.id);
-                  seek(cue.startMs);
-                  void mediaRef.current?.play().catch(() => toast.error(e.preview.playError));
-                }}
-              />
-            )}
-          </TabsContent>
-          <TabsContent value="style">
-            <StylePanel style={styleEditor.style} status={styleEditor.status} onChange={(next) => styleEditor.store.set(next)} />
-          </TabsContent>
-          {/* giữ chữ đang gõ khi sang tab khác tra thuật ngữ */}
-          <TabsContent value="glossary" forceMount className="data-[state=inactive]:hidden">
-            <GlossaryEditor projectId={job.projectId} />
-          </TabsContent>
-          <TabsContent value="export" className="space-y-6">
-            <ExportPanel job={job} revision={editor.revision} ensureSaved={ensureSaved} styleVersion={styleEditor.savedVersion} ensureStyleSaved={() => styleEditor.store.flush()} />
-            <ExportList job={job} revision={editor.revision} />
-          </TabsContent>
-          <TabsContent value="log">
-            <JobLog job={job} />
-          </TabsContent>
-        </Tabs>
+
+                {findOpen ? (
+                  <div className="shrink-0 border-b p-2.5">
+                    <FindReplacePanel
+                      cues={cues}
+                      state={find}
+                      matches={matches}
+                      matchDiacritics={matchDiacritics}
+                      current={current}
+                      readOnly={readOnly}
+                      takeFocusRef={findFocus}
+                      onChange={setFind}
+                      onCurrent={(index) => {
+                        setFindAt(index);
+                        const match = matches[index];
+                        if (match) {
+                          setSelectedId(match.cueId);
+                          const cue = latest().find((c) => c.id === match.cueId);
+                          if (cue) seek(cue.startMs);
+                        }
+                      }}
+                      onApply={(ops) => {
+                        if (store.getSnapshot().status === 'conflict') return false;
+                        const violation = store.apply(ops);
+                        if (violation) toast.error(violation.reason === 'text' ? e.find.tooLong : tools.rejected);
+                        return !violation;
+                      }}
+                      onClose={closeFind}
+                    />
+                  </div>
+                ) : null}
+
+                {cues.length === 0 ? (
+                  <div className="p-4">
+                    <EmptyState
+                      title={e.list.empty}
+                      description={readOnly ? undefined : e.list.emptyDesc}
+                      action={
+                        readOnly ? undefined : (
+                          <Button size="sm" onClick={addFirst}>
+                            {tools.addFirst}
+                          </Button>
+                        )
+                      }
+                    />
+                  </div>
+                ) : (
+                  <CueInspector
+                    cues={cues}
+                    selectedId={selectedId}
+                    readOnly={readOnly}
+                    actions={actions}
+                    globalStyle={styleEditor.style}
+                    onSeek={(index) => {
+                      const cue = cues[index];
+                      if (cue) seek(cue.startMs);
+                    }}
+                    onSelect={(id) => {
+                      if (id === selectedId) return;
+                      setSelectedId(id);
+                      // đang dừng và ở ngoài cue: nhảy tới đầu cue để khung xem trước hiện đúng chữ đang sửa
+                      const cue = latest().find((c) => c.id === id);
+                      const el = mediaRef.current;
+                      if (cue && el?.paused && (el.currentTime * 1000 < cue.startMs || el.currentTime * 1000 >= cue.endMs)) seek(cue.startMs);
+                    }}
+                    onPlayFrom={(index) => {
+                      const cue = cues[index];
+                      if (!cue) return;
+                      setSelectedId(cue.id);
+                      seek(cue.startMs);
+                      void mediaRef.current?.play().catch(() => toast.error(e.preview.playError));
+                    }}
+                    onStyleChange={setCueStyle}
+                  />
+                )}
+              </TabsContent>
+
+              <TabsContent value="style" className="mt-0 min-h-0 flex-1 overflow-y-auto p-3.5">
+                <StylePanel style={styleEditor.style} status={styleEditor.status} onChange={(next) => styleEditor.store.set(next)} />
+              </TabsContent>
+
+              {/* giữ chữ đang gõ khi sang tab khác tra thuật ngữ */}
+              <TabsContent value="glossary" forceMount className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden">
+                <GlossaryEditor projectId={job.projectId} variant="panel" />
+              </TabsContent>
+
+              <TabsContent value="export" className="mt-0 min-h-0 flex-1 space-y-5 overflow-y-auto p-3.5">
+                <ExportPanel job={job} revision={editor.revision} ensureSaved={ensureSaved} styleVersion={styleEditor.savedVersion} ensureStyleSaved={() => styleEditor.store.flush()} />
+                <ExportList job={job} revision={editor.revision} />
+              </TabsContent>
+
+              <TabsContent value="log" className="mt-0 flex min-h-0 flex-1 flex-col p-3">
+                <JobLog job={job} className="min-h-0 flex-1 max-h-none" />
+              </TabsContent>
+            </Tabs>
+          </aside>
+        </div>
+
+        {/* Hàng dưới: Timeline đa lớp phụ đề chạy hết chiều ngang */}
+        <Timeline
+          cues={cues}
+          selectedId={selectedId}
+          durationMs={media.durationMs}
+          mediaRef={mediaRef}
+          disabled={readOnly}
+          onChange={actions.setEdge}
+          onRelocate={relocateCue}
+          onSelect={(id) => {
+            setSelectedId(id);
+            setActiveTab('cues');
+          }}
+          onSeek={seek}
+          onAddCue={addCueOnTrack}
+          onRemoveTrack={removeTrack}
+        />
       </div>
 
       <ConfirmDialog
@@ -532,22 +598,27 @@ export function VideoEditor({ projectId, jobId }: { projectId: string; jobId: st
   const job = q.data;
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="truncate text-2xl font-semibold" title={job.fileName}>
-            {job.fileName}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {job.durationMs !== null ? `${fmtDuration(job.durationMs)} · ` : null}
-            {t.video.upload.directions[job.direction]} · {fmt(e.created, { date: fx.dateTime(job.createdAt) })}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <VideoStatusBadge status={job.displayStatus} />
-          <Button asChild variant="outline" size="sm">
-            <Link href={`/projects/${projectId}?tab=video`}>{e.back}</Link>
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Button asChild variant="outline" size="sm" className="h-7 shrink-0 gap-1 px-2 text-xs">
+            <Link href={`/projects/${projectId}?tab=video`}>
+              <ArrowLeft className="size-3.5" />
+              {e.back}
+            </Link>
           </Button>
+          <div className="min-w-0">
+            <h1 className="truncate text-sm font-semibold sm:text-base" title={job.fileName}>
+              {job.fileName}
+            </h1>
+            <p className="truncate text-[11px] text-muted-foreground">
+              {job.durationMs !== null ? `${fmtDuration(job.durationMs)} · ` : null}
+              {t.video.upload.directions[job.direction]} · {fmt(e.created, { date: fx.dateTime(job.createdAt) })}
+            </p>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <VideoStatusBadge status={job.displayStatus} />
         </div>
       </div>
       {job.media && job.media.audioStreams > 1 ? <p className="text-xs text-muted-foreground">{fmt(e.audioStream, { count: job.media.audioStreams, n: job.media.audioNumber ?? 1 })}</p> : null}

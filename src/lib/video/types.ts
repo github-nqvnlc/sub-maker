@@ -1,3 +1,5 @@
+import type { VideoStyle } from './style';
+
 /**
  * Kiểu dữ liệu dùng chung của tính năng dịch video (spec 006, data-model). Mã thuần: không phụ thuộc DOM, Node hay CSDL.
  */
@@ -48,7 +50,7 @@ export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 /** Cặp từ điển thuật ngữ (FR-019). */
 export type GlossaryPair = { source: string; target: string; keep: boolean };
 
-export type CueFlags = { untranslated?: boolean; fast?: boolean; review?: boolean };
+export type CueFlags = { untranslated?: boolean; fast?: boolean; review?: boolean; style?: VideoStyle; track?: number };
 
 /** Một đơn vị phụ đề đã lưu (data-model §1.4). */
 export type Cue = {

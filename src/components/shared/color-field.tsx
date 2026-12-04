@@ -21,6 +21,7 @@ export function ColorField({
   onChange,
   swatches = [],
   disabled,
+  layout = 'stack',
 }: {
   id: string;
   label: string;
@@ -28,17 +29,18 @@ export function ColorField({
   onChange: (hex: string) => void;
   swatches?: readonly Swatch[];
   disabled?: boolean;
+  layout?: 'stack' | 'row';
 }) {
   const t = useT();
   // Chữ đang gõ dở (chưa hợp lệ) đi kèm giá trị lúc gõ: màu đổi từ nơi khác thì bỏ chữ dở
   const [draft, setDraft] = useState<{ text: string; base: string } | null>(null);
   const invalid = draft !== null && draft.base === value;
   const text = invalid ? draft.text : value;
+  const row = layout === 'row';
 
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={id}>{label}</Label>
-      <div className="flex items-center gap-2">
+  const controls = (
+    <div className="min-w-0 space-y-1">
+      <div className="flex flex-wrap items-center gap-1.5">
         <input
           type="color"
           value={value}
@@ -48,7 +50,10 @@ export function ColorField({
             setDraft(null);
             onChange(e.target.value.toUpperCase());
           }}
-          className="h-8 w-10 shrink-0 cursor-pointer rounded-lg border border-field-border bg-transparent p-0.5 outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+          className={cn(
+            'shrink-0 cursor-pointer rounded-md border border-field-border bg-transparent p-0.5 outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50',
+            row ? 'h-7 w-9' : 'h-8 w-10 rounded-lg',
+          )}
         />
         <Input
           id={id}
@@ -58,7 +63,7 @@ export function ColorField({
           aria-invalid={invalid}
           aria-describedby={invalid ? `${id}-error` : undefined}
           spellCheck={false}
-          className="w-28 uppercase tabular-nums"
+          className={cn('uppercase tabular-nums', row ? 'h-7 w-24 text-xs' : 'w-28')}
           onChange={(e) => {
             const v = e.target.value.trim();
             if (HEX.test(v)) {
@@ -68,7 +73,7 @@ export function ColorField({
           }}
         />
         {swatches.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1">
             {swatches.map((s) => (
               <button
                 key={s.value}
@@ -83,7 +88,8 @@ export function ColorField({
                 }}
                 style={{ backgroundColor: s.value }}
                 className={cn(
-                  'size-6 cursor-pointer rounded-md border border-field-border outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50',
+                  'cursor-pointer rounded-md border border-field-border outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50',
+                  row ? 'size-5' : 'size-6',
                   s.value === value && 'ring-2 ring-ring',
                 )}
               />
@@ -96,6 +102,24 @@ export function ColorField({
           {t.overlay.colorInvalid}
         </p>
       ) : null}
+    </div>
+  );
+
+  if (row) {
+    return (
+      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[minmax(8.5rem,38%)_1fr] sm:items-center sm:gap-3">
+        <Label htmlFor={id} className="text-xs font-normal text-muted-foreground">
+          {label}
+        </Label>
+        {controls}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>{label}</Label>
+      {controls}
     </div>
   );
 }

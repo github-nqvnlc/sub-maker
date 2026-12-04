@@ -12,10 +12,10 @@ const LEVEL_STYLE: Record<EventLogEntry['level'], string> = {
 };
 
 /** Khung nhật ký của một tiến trình nền: giờ + nội dung đã dựng theo ngôn ngữ người xem. Dùng chung cho phiên âm và video overlay. */
-export function EventLog({ entries, label, empty }: { entries: readonly EventLogEntry[]; label: string; empty: string }) {
+export function EventLog({ entries, label, empty, className }: { entries: readonly EventLogEntry[]; label: string; empty: string; className?: string }) {
   const fx = useFormat();
   return (
-    <div role="log" aria-label={label} className="max-h-48 overflow-y-auto rounded-lg border bg-muted/30 p-3 font-mono text-xs leading-relaxed">
+    <div role="log" aria-label={label} className={cn('max-h-48 overflow-y-auto rounded-lg border bg-muted/30 p-3 font-mono text-xs leading-relaxed', className)}>
       {entries.length === 0 ? (
         <p className="text-muted-foreground">{empty}</p>
       ) : (

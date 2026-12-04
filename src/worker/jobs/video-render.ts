@@ -203,7 +203,8 @@ export async function runVideoRender(exportId: string, opts: VideoRenderOptions 
     const cancel = () => handle?.cancel();
     control.abort.signal.addEventListener('abort', cancel, { once: true });
     try {
-      const appliedCues = toAppliedCues(row.cues, style.display);
+      const layerBg = isLayer ? (row.format === 'mov' ? 'transparent' : 'green') : undefined;
+      const appliedCues = toAppliedCues(row.cues, style.display, { width, height, background: layerBg });
       const sceneStyle = toSceneStyle(style, width, height);
       const task: BurnTask | RenderTask = isLayer
         ? {

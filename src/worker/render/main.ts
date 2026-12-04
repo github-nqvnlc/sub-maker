@@ -73,7 +73,8 @@ function warnAboutText(scene: Scene, cues: RenderTask['cues'], family: FontFamil
 async function render(task: RenderTask): Promise<number> {
   const style = task.style ?? overlaySceneStyle(task.config);
   const format = task.format ?? task.config!.format;
-  registerFonts(style.font.family, task.fontDir);
+  const families = new Set([style.font.family, ...task.cues.flatMap((c) => (c.style ? [c.style.font.family] : []))]);
+  for (const fam of families) registerFonts(fam, task.fontDir);
   const { width, height } = outputSize(style);
   const canvas = createCanvas(width, height);
   const g = canvas.getContext('2d');
@@ -97,7 +98,8 @@ async function render(task: RenderTask): Promise<number> {
 /** Gắn cứng: chỉ vẽ dải ngang chứa chữ; ffmpeg giải mã video nguồn, ghép dải vào đúng vị trí rồi mã hóa. */
 async function burn(task: BurnTask): Promise<number> {
   const { style } = task;
-  registerFonts(style.font.family, task.fontDir);
+  const families = new Set([style.font.family, ...task.cues.flatMap((c) => (c.style ? [c.style.font.family] : []))]);
+  for (const fam of families) registerFonts(fam, task.fontDir);
   const scene = createScene({ style, cues: task.cues, measure: measure(), createLayer });
   warnAboutText(scene, task.cues, style.font.family, style.font.weight, task.fontDir);
   const band = sceneBand(scene);

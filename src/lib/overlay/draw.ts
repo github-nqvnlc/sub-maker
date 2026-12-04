@@ -1,7 +1,6 @@
 import { BACKGROUND_COLOR, isTransparent, outputSize, overlaySceneStyle, type OverlayConfig, type SceneStyle } from './config';
 import { BOUNCE_PEAK, cueEffect, DROP_Y, PLAIN, POP_PEAK, shakeAmplitude, SLIDE_Y, wordStates, type WordState } from './effects';
 import { graphemes, layoutCue, SHADOW_DROP, type CueLayout, type Measure, type Segment } from './layout';
-import { activeCueIndex } from './timing';
 import type { AppliedCue, WordSpan } from './types';
 import { wordSpans } from './words';
 
@@ -56,6 +55,10 @@ export type Scene = {
   style: SceneStyle;
   /** cùng kiểu với mọi thông số điểm ảnh đã nhân `k`: dùng khi vẽ */
   config: SceneStyle;
+  /** kiểu cảnh của cue thứ `i` (ưu tiên kiểu riêng của cue nếu có) */
+  styleOf(i: number): SceneStyle;
+  /** thông số điểm ảnh đã nhân `k` của cue thứ `i` */
+  configOf(i: number): SceneStyle;
   width: number;
   height: number;
   cues: readonly AppliedCue[];
@@ -96,12 +99,27 @@ export function createScene(opts: SceneOptions): Scene {
     map.set(i, v);
     return v;
   };
+  const defaultConfig = paintStyle(style);
+  const customConfigs = new Map<number, SceneStyle>();
+  const styleOf = (i: number): SceneStyle => cues[i]?.style ?? style;
+  const configOf = (i: number): SceneStyle => {
+    const own = cues[i]?.style;
+    if (!own) return defaultConfig;
+    let hit = customConfigs.get(i);
+    if (!hit) {
+      hit = paintStyle(own);
+      customConfigs.set(i, hit);
+    }
+    return hit;
+  };
   return {
     style,
-    config: paintStyle(style),
+    config: defaultConfig,
+    styleOf,
+    configOf,
     ...outputSize(style),
     cues,
-    layoutOf: (i) => remember(layouts, i, () => layoutCue(cues[i]!.text, style, measure, cues[i]!.secondary)),
+    layoutOf: (i) => remember(layouts, i, () => layoutCue(cues[i]!.text, styleOf(i), measure, cues[i]!.secondary)),
     spansOf: (i) => remember(spans, i, () => wordSpans(cues[i]!)),
     createLayer,
     scratch: { main: null, tintA: null, tintB: null, tintKey: '', glow: null, faded: null },
@@ -237,10 +255,10 @@ function composeText(ctx: Ctx2D, c: SceneStyle, layout: Pick<CueLayout, 'font' |
 }
 
 /** Hình chữ nhật của lớp chữ một câu: mọi điểm ảnh của câu (chưa tính chuyển động) nằm trong đó. */
-function blockRect(scene: Scene, layout: CueLayout): { x: number; y: number; w: number; h: number } {
+function blockRect(c: SceneStyle, layout: CueLayout): { x: number; y: number; w: number; h: number } {
   // từ đang phóng to (tối đa 120%) vượt khối mỗi bên 10% bề rộng của nó; chỉ khối chính có từ phóng to
-  const grow = scene.config.sync === 'cue' ? 0 : layout.lines.reduce((m, l) => l.segments.reduce((n, s) => Math.max(n, s.width), m), 0) * 0.1;
-  const margin = Math.ceil(layout.bleed + layout.fontSize * 0.4 + grow + Math.max(2, 4 * scene.style.k));
+  const grow = c.sync === 'cue' ? 0 : layout.lines.reduce((m, l) => l.segments.reduce((n, s) => Math.max(n, s.width), m), 0) * 0.1;
+  const margin = Math.ceil(layout.bleed + layout.fontSize * 0.4 + grow + Math.max(2, 4 * c.k));
   return {
     x: Math.floor(layout.box.x - margin),
     y: Math.floor(layout.box.y - margin),
@@ -249,9 +267,57 @@ function blockRect(scene: Scene, layout: CueLayout): { x: number; y: number; w: 
   };
 }
 
-function composeBlock(scene: Scene, layout: CueLayout, states: readonly WordState[], reuse: Block | null, tint: Tint): Block {
-  const c = scene.config;
-  const { x, y, w, h } = blockRect(scene, layout);
+/** Khi dùng hiệu ứng `solo`, căn giữa (hoặc theo `align`) riêng từ đang hiện vào tâm khối chữ và thu gọn hộp nền theo từ đó. */
+function soloLayout(c: SceneStyle, layout: CueLayout, states: readonly WordState[]): { lines: CueLayout['lines']; box: CueLayout['box'] | null } {
+  const activeLines = layout.lines
+    .map((line) => ({ line, segs: line.segments.filter((s) => states[s.word]?.visible) }))
+    .filter((entry) => entry.segs.length > 0);
+  if (activeLines.length === 0) return { lines: [], box: null };
+
+  const padX = Math.round(layout.fontSize * 0.35);
+  const padY = Math.round(layout.fontSize * 0.2);
+  const totalH = activeLines.length * layout.lineHeight;
+  const maxW = Math.max(...activeLines.map(({ segs }) => segs.reduce((sum, s) => sum + s.width, 0)));
+
+  // Nếu có dòng phụ song ngữ phía trên, căn từ đơn vào phần dưới hộp dành cho khối chính
+  const secH = layout.secondary ? layout.secondary.lines.length * layout.secondary.lineHeight + Math.round(layout.fontSize * 0.1) : 0;
+  const areaTop = layout.box.y + padY + secH;
+  const areaH = Math.max(layout.lineHeight, layout.box.height - 2 * padY - secH);
+  const topY = areaTop + (areaH - totalH) / 2;
+
+  const lines = activeLines.map(({ segs }, idx) => {
+    const w = segs.reduce((sum, s) => sum + s.width, 0);
+    const startX =
+      c.align === 'left'
+        ? layout.box.x + padX
+        : c.align === 'right'
+          ? layout.box.x + layout.box.width - padX - w
+          : layout.box.x + (layout.box.width - w) / 2;
+    let cursor = startX;
+    const positioned = segs.map((s) => {
+      const next = { ...s, x: cursor };
+      cursor += s.width;
+      return next;
+    });
+    const baseline = topY + idx * layout.lineHeight + layout.lineHeight / 2 + layout.fontSize * 0.35;
+    return { segments: positioned, x: startX, width: w, baseline };
+  });
+
+  if (layout.secondary) return { lines, box: layout.box };
+  const boxX =
+    c.align === 'left'
+      ? layout.box.x
+      : c.align === 'right'
+        ? layout.box.x + layout.box.width - (maxW + 2 * padX)
+        : layout.box.x + (layout.box.width - (maxW + 2 * padX)) / 2;
+  return {
+    lines,
+    box: { x: boxX, y: topY - padY, width: maxW + 2 * padX, height: totalH + 2 * padY },
+  };
+}
+
+function composeBlock(scene: Scene, c: SceneStyle, layout: CueLayout, states: readonly WordState[], reuse: Block | null, tint: Tint): Block {
+  const { x, y, w, h } = blockRect(c, layout);
   // Lớp phải đúng kích thước khối: lớp lớn hơn làm kết quả thu nhỏ (nhòe, lật) phụ thuộc câu đã vẽ trước đó, tức là phụ thuộc thứ tự vẽ
   const layer = reuse && reuse.layer.width === w && reuse.layer.height === h ? reuse.layer : scene.createLayer(w, h);
   const ctx = layer.ctx;
@@ -259,19 +325,22 @@ function composeBlock(scene: Scene, layout: CueLayout, states: readonly WordStat
   ctx.globalAlpha = 1;
   clearShadow(ctx);
   ctx.clearRect(0, 0, layer.width, layer.height);
+  const solo = c.sync === 'word' && c.wordEffect === 'solo' ? soloLayout(c, layout, states) : null;
+  const activeBox = solo ? solo.box : layout.box;
+  const activeLines = solo ? solo.lines : layout.lines;
   ctx.save();
   ctx.translate(-x, -y);
-  if (c.box.enabled && c.box.opacity > 0 && !tint) {
+  if (c.box.enabled && c.box.opacity > 0 && !tint && activeBox) {
     ctx.globalAlpha = c.box.opacity / 100;
     ctx.fillStyle = c.box.color;
     ctx.beginPath();
-    const r = Math.min(c.box.radius, layout.box.width / 2, layout.box.height / 2);
-    ctx.roundRect(layout.box.x, layout.box.y, layout.box.width, layout.box.height, r);
+    const r = Math.min(c.box.radius, activeBox.width / 2, activeBox.height / 2);
+    ctx.roundRect(activeBox.x, activeBox.y, activeBox.width, activeBox.height, r);
     ctx.fill();
     ctx.globalAlpha = 1;
   }
-  if (layout.secondary) composeSecondary(ctx, scene, layout.secondary, { x, y, w, h }, tint);
-  composeText(ctx, c, layout, states, tint);
+  if (layout.secondary) composeSecondary(ctx, scene, c, layout.secondary, { x, y, w, h }, tint);
+  composeText(ctx, c, { font: layout.font, fontSize: layout.fontSize, lines: activeLines }, states, tint);
   ctx.restore();
   return { layer, x, y, w, h };
 }
@@ -280,8 +349,7 @@ function composeBlock(scene: Scene, layout: CueLayout, states: readonly WordStat
  * Dòng thứ hai của cue song ngữ: màu và độ đục riêng, không có hiệu ứng theo từ. Trong suốt một phần thì vẽ đặc lên lớp riêng rồi mới
  * ghép, để viền không hiện xuyên qua thân chữ.
  */
-function composeSecondary(ctx: Ctx2D, scene: Scene, sub: NonNullable<CueLayout['secondary']>, at: { x: number; y: number; w: number; h: number }, tint: Tint): void {
-  const c = scene.config;
+function composeSecondary(ctx: Ctx2D, scene: Scene, c: SceneStyle, sub: NonNullable<CueLayout['secondary']>, at: { x: number; y: number; w: number; h: number }, tint: Tint): void {
   const { color, opacity } = c.secondary!;
   if (opacity <= 0) return;
   const style: SceneStyle = { ...c, text: { color }, sync: 'cue' };
@@ -319,15 +387,15 @@ const glowPad = (scene: Scene): number => Math.ceil(GLOW_PX * 2 * scene.style.k)
  * Quầng sáng của một câu ở mức mạnh nhất, tính MỘT lần mỗi câu rồi mờ dần bằng độ đục: tính bóng mờ lớn cho từng khung quá chậm
  * (đo được khoảng 87 ms/khung trong ảnh worker).
  */
-function composeGlow(scene: Scene, i: number, layout: CueLayout, plain: readonly WordState[]): Block {
+function composeGlow(scene: Scene, i: number, c: SceneStyle, layout: CueLayout, plain: readonly WordState[]): Block {
   const hit = scene.scratch.glow;
   if (hit?.cue === i) return hit.block;
-  const text = composeBlock(scene, layout, plain, null, null);
+  const text = composeBlock(scene, c, layout, plain, null, null);
   const pad = glowPad(scene);
   const layer = scene.createLayer(text.w + 2 * pad, text.h + 2 * pad);
   const g = layer.ctx;
-  g.shadowColor = scene.config.highlightColor;
-  g.shadowBlur = GLOW_PX * scene.style.k;
+  g.shadowColor = c.highlightColor;
+  g.shadowBlur = GLOW_PX * c.k;
   for (let k = 0; k < 2; k++) g.drawImage(text.layer.canvas, 0, 0, text.w, text.h, pad, pad, text.w, text.h);
   clearShadow(g);
   const block: Block = { layer, x: text.x - pad, y: text.y - pad, w: layer.width, h: layer.height };
@@ -350,15 +418,19 @@ function paintBackground(ctx: Ctx2D, scene: Scene, origin: Origin): void {
 /** Điểm của khung đích nằm ở góc trên trái canvas (dựng hình dịch video chỉ vẽ dải chữ). */
 export type Origin = { x: number; y: number };
 
-/**
- * Vẽ một khung tại thời điểm `tMs`. Trả khóa khung: hai khung cùng khóa khác `null` thì giống hệt nhau; `null` khi đang chuyển động.
- */
-export function drawFrame(ctx: Ctx2D, tMs: number, scene: Scene, origin: Origin = { x: 0, y: 0 }): string | null {
-  paintBackground(ctx, scene, origin);
-  const i = activeCueIndex(scene.cues, tMs);
-  if (i < 0) return 'bg';
+/** Mọi cue đang hiện tại thời điểm `tMs`, xếp theo lớp (`track`) tăng dần để lớp trên vẽ đè lên lớp dưới. */
+export function activeCueIndices(cues: readonly AppliedCue[], tMs: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < cues.length; i++) {
+    const c = cues[i]!;
+    if (c.startMs <= tMs && tMs < c.endMs) out.push(i);
+  }
+  if (out.length > 1) out.sort((a, b) => (cues[a]!.track ?? 0) - (cues[b]!.track ?? 0) || a - b);
+  return out;
+}
 
-  const c = scene.config;
+function paintCue(ctx: Ctx2D, i: number, tMs: number, scene: Scene, useScratch: boolean): string | null {
+  const c = scene.configOf(i);
   const cue = scene.cues[i]!;
   const layout = scene.layoutOf(i);
   const { states, key: wordKey } = wordStates(c, cue, scene.spansOf(i), tMs);
@@ -367,10 +439,10 @@ export function drawFrame(ctx: Ctx2D, tMs: number, scene: Scene, origin: Origin 
 
   const blockKey = wordKey === null ? null : `${i}|${wordKey}`;
   let block: Block;
-  if (blockKey !== null && scene.scratch.main?.key === blockKey) block = scene.scratch.main.block;
+  if (useScratch && blockKey !== null && scene.scratch.main?.key === blockKey) block = scene.scratch.main.block;
   else {
-    block = composeBlock(scene, layout, states, scene.scratch.main?.block ?? null, null);
-    scene.scratch.main = { block, key: blockKey ?? '' };
+    block = composeBlock(scene, c, layout, states, useScratch ? (scene.scratch.main?.block ?? null) : null, null);
+    if (useScratch) scene.scratch.main = { block, key: blockKey ?? '' };
   }
 
   ctx.save();
@@ -389,17 +461,24 @@ export function drawFrame(ctx: Ctx2D, tMs: number, scene: Scene, origin: Origin 
 
   if (fx.glitch !== 0) {
     const tintKey = blockKey ?? '';
-    if (!scene.scratch.tintA || !scene.scratch.tintB || scene.scratch.tintKey !== tintKey || tintKey === '') {
-      scene.scratch.tintA = composeBlock(scene, layout, states, scene.scratch.tintA, { color: TINT_A });
-      scene.scratch.tintB = composeBlock(scene, layout, states, scene.scratch.tintB, { color: TINT_B });
-      scene.scratch.tintKey = tintKey;
+    if (!useScratch || !scene.scratch.tintA || !scene.scratch.tintB || scene.scratch.tintKey !== tintKey || tintKey === '') {
+      const tintA = composeBlock(scene, c, layout, states, useScratch ? scene.scratch.tintA : null, { color: TINT_A });
+      const tintB = composeBlock(scene, c, layout, states, useScratch ? scene.scratch.tintB : null, { color: TINT_B });
+      if (useScratch) {
+        scene.scratch.tintA = tintA;
+        scene.scratch.tintB = tintB;
+        scene.scratch.tintKey = tintKey;
+      }
+      put(tintA, px - fx.glitch, py);
+      put(tintB, px + fx.glitch, py);
+    } else {
+      put(scene.scratch.tintA, px - fx.glitch, py);
+      put(scene.scratch.tintB, px + fx.glitch, py);
     }
-    put(scene.scratch.tintA, px - fx.glitch, py);
-    put(scene.scratch.tintB, px + fx.glitch, py);
   }
   if (fx.glow > 0) {
     const spans = scene.spansOf(i);
-    const halo = composeGlow(scene, i, layout, wordStates({ ...c, sync: 'cue' }, cue, spans, tMs).states);
+    const halo = composeGlow(scene, i, c, layout, wordStates({ ...c, sync: 'cue' }, cue, spans, tMs).states);
     ctx.save();
     ctx.globalAlpha = fx.alpha * fx.glow;
     put(halo, px + (halo.x - block.x), py + (halo.y - block.y));
@@ -421,15 +500,34 @@ export function drawFrame(ctx: Ctx2D, tMs: number, scene: Scene, origin: Origin 
   return fx.settled && blockKey !== null ? blockKey : null;
 }
 
+/**
+ * Vẽ một khung tại thời điểm `tMs`. Trả khóa khung: hai khung cùng khóa khác `null` thì giống hệt nhau; `null` khi đang chuyển động.
+ * Hỗ trợ nhiều lớp phụ đề (track) đồng thời: vẽ theo thứ tự lớp tăng dần.
+ */
+export function drawFrame(ctx: Ctx2D, tMs: number, scene: Scene, origin: Origin = { x: 0, y: 0 }): string | null {
+  paintBackground(ctx, scene, origin);
+  const active = activeCueIndices(scene.cues, tMs);
+  if (active.length === 0) return 'bg';
+  if (active.length === 1) return paintCue(ctx, active[0]!, tMs, scene, true);
+  let allStatic = true;
+  const keys: string[] = [];
+  for (const idx of active) {
+    const k = paintCue(ctx, idx, tMs, scene, false);
+    if (k === null) allStatic = false;
+    else if (k !== 'bg') keys.push(k);
+  }
+  if (!allStatic) return null;
+  return keys.length === 0 ? 'bg' : keys.join('+');
+}
+
 // ---- Dải chữ (dịch video) ------------------------------------------------------------------------
 
 /** Dải cao hơn phần này của khung thì vẽ cả khung (research R1). */
 const BAND_MAX_SHARE = 0.6;
 
 /** Quãng dọc mà một câu có thể chiếm trong suốt thời gian hiện, kể cả chuyển động của hiệu ứng. */
-function verticalExtent(scene: Scene, layout: CueLayout): [number, number] {
-  const c = scene.config;
-  const rect = blockRect(scene, layout);
+function verticalExtent(scene: Scene, c: SceneStyle, layout: CueLayout): [number, number] {
+  const rect = blockRect(c, layout);
   let top = rect.y;
   let bottom = rect.y + rect.h;
   const fs = layout.fontSize;
@@ -466,7 +564,7 @@ export function sceneBand(scene: Scene): { y: number; height: number } {
   for (let i = 0; i < scene.cues.length; i++) {
     const layout = scene.layoutOf(i);
     if (layout.lines.length === 0) continue;
-    const [a, b] = verticalExtent(scene, layout);
+    const [a, b] = verticalExtent(scene, scene.configOf(i), layout);
     top = Math.min(top, a);
     bottom = Math.max(bottom, b);
   }

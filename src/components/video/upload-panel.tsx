@@ -2,14 +2,12 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import { FileVideo, Loader2, Pause, Play } from 'lucide-react';
+import { FileVideo, HardDrive, Loader2, Pause, Play, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
-import { Separator } from '@/components/ui/separator';
-import { SelectField } from '@/components/overlay/fields';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
 import { FileDropzone } from '@/components/shared/file-dropzone';
 import { ApiError, api, apiDelete, apiPost } from '@/lib/api-client';
@@ -180,6 +178,27 @@ function UnfinishedUpload({ job, busy, error, onPick }: { job: VideoJobDto; busy
   );
 }
 
+/** Thanh dung lượng gọn đặt trên thanh công cụ của không gian dịch video. */
+export function VideoStorageMeter({ tab }: { tab: VideoTabDto }) {
+  const t = useT();
+  const u = t.video.upload;
+  const pct = Math.min(100, ((tab.quota.usedBytes + tab.quota.reservedBytes) / Math.max(1, tab.quota.quotaBytes)) * 100);
+  const retention = fmt(u.retention, { hours: tab.retention.sourceHours, days: tab.retention.idleDays, outputDays: tab.retention.outputDays });
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" title={retention}>
+      <div className="flex items-center gap-2">
+        <HardDrive className="size-3.5 shrink-0" />
+        <span className="tabular-nums" data-testid="upload-storage-used">
+          {fmt(t.video.list.storage, { used: fmtBytes(tab.quota.usedBytes), quota: fmtBytes(tab.quota.quotaBytes) })}
+          {tab.quota.reservedBytes > 0 ? ` ${fmt(t.video.list.storageReserved, { size: fmtBytes(tab.quota.reservedBytes) })}` : null}
+        </span>
+      </div>
+      <Progress value={pct} className="h-1.5 w-24 shrink-0" aria-label={u.storageTitle} />
+      <span className="hidden text-[11px] text-muted-foreground/80 xl:inline">{retention}</span>
+    </div>
+  );
+}
+
 /** Chọn video, hướng dịch và theo dõi việc tải lên (spec 006, US1). */
 export function UploadPanel({ projectId, tab, jobs }: { projectId: string; tab: VideoTabDto; jobs: readonly VideoJobDto[] }) {
   const t = useT();
@@ -313,104 +332,104 @@ export function UploadPanel({ projectId, tab, jobs }: { projectId: string; tab: 
   const formError = error && !unfinished.some((j) => j.id === error.jobId) ? error.text : null;
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-      <section className="min-w-0 space-y-3 lg:col-span-7" aria-labelledby="video-upload-title">
-        <h2 id="video-upload-title" className="text-base font-semibold">
-          {u.title}
-        </h2>
-        <Card>
-          <CardContent className="space-y-4 p-5">
-            <p className="text-xs text-muted-foreground">{t.video.providerNote}</p>
-            <FileDropzone
-              variant="stack"
-              accept={ACCEPT}
-              label={u.pick}
-              inputLabel={u.pick}
-              title={busy ? u.preparing : (file?.name ?? u.pick)}
-              hint={file ? fmtBytes(file.size) : fmt(u.hint, { size: fmtBytes(tab.limits.maxBytes), minutes: tab.limits.maxMinutes })}
-              buttonLabel={u.choose}
-              icon={FileVideo}
-              busy={busy}
-              hasFile={!!file}
-              truncateTitle
-              onPick={pick}
-            />
-            <SelectField label={u.direction} value={direction} onChange={(v) => setDirection(v as Direction)} options={DIRECTIONS.map((d) => ({ value: d, label: u.directions[d] }))} />
-            <p className="text-xs text-muted-foreground">
+    <section className="shrink-0 border-b bg-card/50 p-3.5 sm:p-4" aria-labelledby="video-upload-title">
+      <h2 id="video-upload-title" className="sr-only">
+        {u.title}
+      </h2>
+      <div className="space-y-3">
+        <FileDropzone
+          variant="row"
+          accept={ACCEPT}
+          label={u.pick}
+          inputLabel={u.pick}
+          title={busy ? u.preparing : (file?.name ?? u.pick)}
+          hint={file ? fmtBytes(file.size) : fmt(u.hint, { size: fmtBytes(tab.limits.maxBytes), minutes: tab.limits.maxMinutes })}
+          buttonLabel={u.choose}
+          icon={FileVideo}
+          busy={busy}
+          hasFile={!!file}
+          truncateTitle
+          onPick={pick}
+        />
+
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
+            <div className="flex items-center gap-2">
+              <span className="shrink-0 text-xs font-medium text-muted-foreground">{u.direction}</span>
+              <Select value={direction} onValueChange={(v) => setDirection(v as Direction)}>
+                <SelectTrigger className="h-8 w-auto min-w-44 text-xs" aria-label={u.direction}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {DIRECTIONS.map((d) => (
+                    <SelectItem key={d} value={d}>
+                      {u.directions[d]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
               {fmt(u.glossary, { n: tab.settings.glossary.length })}{' '}
               <a href="#video-glossary-title" className="underline underline-offset-4 hover:text-foreground">
                 {u.glossaryLink}
               </a>
             </p>
-            {formError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {formError}
-              </p>
-            ) : null}
-            <div className="flex justify-end pt-2">
-              <Button
-                disabled={!file || busy}
-                onClick={() =>
-                  file &&
-                  void run('', async () => {
-                    await createJob(file);
-                    setFile(null);
-                  })
-                }
-              >
-                {busy ? (
-                  <>
-                    <Loader2 className="size-4 animate-spin" />
-                    {u.preparing}
-                  </>
-                ) : (
-                  u.start
-                )}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      </section>
+          </div>
 
-      <section className="min-w-0 space-y-3 lg:col-span-5" aria-labelledby="video-quota-title">
-        <h2 id="video-quota-title" className="text-base font-semibold">
-          {u.storageTitle}
-        </h2>
-        <Card>
-          <CardContent className="space-y-4 p-5">
-            <div className="space-y-2">
-              <p className="text-xs tabular-nums text-muted-foreground" data-testid="upload-storage-used">
-                {fmt(t.video.list.storage, { used: fmtBytes(tab.quota.usedBytes), quota: fmtBytes(tab.quota.quotaBytes) })}
-                {tab.quota.reservedBytes > 0 ? ` ${fmt(t.video.list.storageReserved, { size: fmtBytes(tab.quota.reservedBytes) })}` : null}
-              </p>
-              <Progress value={Math.min(100, ((tab.quota.usedBytes + tab.quota.reservedBytes) / Math.max(1, tab.quota.quotaBytes)) * 100)} aria-label={u.storageTitle} />
-              <p className="text-xs text-muted-foreground">{fmt(u.retention, { hours: tab.retention.sourceHours, days: tab.retention.idleDays, outputDays: tab.retention.outputDays })}</p>
-            </div>
-
-            {sending.length > 0 ? (
+          <Button
+            size="sm"
+            className="shrink-0 gap-1.5"
+            disabled={!file || busy}
+            onClick={() =>
+              file &&
+              void run('', async () => {
+                await createJob(file);
+                setFile(null);
+              })
+            }
+          >
+            {busy ? (
               <>
-                <Separator />
-                {sending.map((j) => (
-                  <LiveUpload key={j.id} projectId={projectId} job={j} />
-                ))}
+                <Loader2 className="size-3.5 animate-spin" />
+                {u.preparing}
               </>
-            ) : null}
-
-            {unfinished.length > 0 ? (
+            ) : (
               <>
-                <Separator />
+                <Upload className="size-3.5" />
+                {u.start}
+              </>
+            )}
+          </Button>
+        </div>
+
+        <p className="text-[11px] text-muted-foreground/80">{t.video.providerNote}</p>
+
+        {formError ? (
+          <p role="alert" className="text-xs text-destructive">
+            {formError}
+          </p>
+        ) : null}
+
+        {sending.length > 0 || unfinished.length > 0 ? (
+          <div className="max-h-48 space-y-3 overflow-y-auto rounded-lg border bg-background/60 p-3">
+            {sending.map((j) => (
+              <LiveUpload key={j.id} projectId={projectId} job={j} />
+            ))}
+            {unfinished.length > 0 ? (
+              <div className="space-y-2">
                 <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-medium">{u.unfinishedTitle}</h3>
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{u.unfinishedTitle}</h3>
                   <Badge variant="secondary">{unfinished.length}</Badge>
                 </div>
                 {unfinished.map((j) => (
                   <UnfinishedUpload key={j.id} job={j} busy={busy} error={error?.jobId === j.id ? error.text : null} onPick={(f) => pickResume(j, f)} />
                 ))}
-              </>
+              </div>
             ) : null}
-          </CardContent>
-        </Card>
-      </section>
+          </div>
+        ) : null}
+      </div>
 
       <ConfirmDialog
         open={!!other}
@@ -439,6 +458,6 @@ export function UploadPanel({ projectId, tab, jobs }: { projectId: string; tab: 
           });
         }}
       />
-    </div>
+    </section>
   );
 }
